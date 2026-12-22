@@ -7,77 +7,92 @@ import { supabase } from "@/lib/supabase";
 export type Presence = {
   nick: string;
   round: number;
+  state: "waiting" | "playing" | "won" | "lost";
   steps: number;
-  par: number;
-  done: boolean;
-  doneAt: number | null;
-  total: number;
   hints: number;
+  ms: number;
+  total: number;
 };
+export type Peer = Presence & { key: string };
+export type RoomStatus = "connecting" | "live" | "error";
 
-export type Peer = Presence & { key: string; isMe: boolean };
+const MAX_ROUND = 9999;
+const count = (v: unknown, max: number) =>
+  typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(0, Math.floor(v))) : 0;
 
-export type RoomStatus = "idle" | "connecting" | "live" | "error";
-
-const num = (v: unknown, d = 0) => (typeof v === "number" && Number.isFinite(v) ? v : d);
-
-// Presence comes from other browsers, so coerce everything.
-function clean(key: string, m: Record<string, unknown>, isMe: boolean): Peer {
+// Presence comes from other browsers, so nothing in it is trusted.
+function clean(key: string, m: Record<string, unknown>): Peer {
+  const state = m.state;
   return {
     key,
-    isMe,
-    nick: typeof m.nick === "string" ? m.nick.slice(0, 14) : "Player",
-    round: num(m.round, 1),
-    steps: num(m.steps),
-    par: num(m.par),
-    done: m.done === true,
-    doneAt: typeof m.doneAt === "number" && Number.isFinite(m.doneAt) ? m.doneAt : null,
-    total: num(m.total),
-    hints: num(m.hints),
+    nick: (typeof m.nick === "string" && m.nick.trim().slice(0, 16)) || "Player",
+    round: count(m.round, MAX_ROUND),
+    state: state === "playing" || state === "won" || state === "lost" ? state : "waiting",
+    steps: count(m.steps, 999),
+    hints: count(m.hints, 999),
+    ms: count(m.ms, 864e5),
+    total: count(m.total, 99999),
   };
 }
 
+// Leaving is asynchronous. Joining waits for it, so rejoining the same room gets a fresh channel.
+let leaving: Promise<unknown> = Promise.resolve();
+
+/** Joins a room and returns the other players in it. */
 export function useRoom(code: string | null, me: Presence) {
   const [peers, setPeers] = useState<Peer[]>([]);
-  const [status, setStatus] = useState<RoomStatus>("idle");
-  const [myKey] = useState(() => Math.random().toString(36).slice(2) + Date.now().toString(36));
-  const channel = useRef<ReturnType<NonNullable<typeof supabase>["channel"]> | null>(null);
-  const meRef = useRef(me);
-  meRef.current = me;
+  const [status, setStatus] = useState<RoomStatus>("connecting");
+  const track = useRef<(() => void) | null>(null);
+  const latest = useRef(me);
+  const signature = JSON.stringify(me);
 
   useEffect(() => {
-    if (!code || !supabase) return;
-    setStatus("connecting");
-    const ch = supabase.channel(`wl-${code}`, { config: { presence: { key: myKey } } });
-    ch.on("presence", { event: "sync" }, () => {
-      const state = ch.presenceState() as Record<string, Record<string, unknown>[]>;
-      setPeers(
-        Object.entries(state)
-          .filter(([, metas]) => metas.length > 0)
-          .map(([k, metas]) => clean(k, metas[metas.length - 1], k === myKey)),
-      );
+    latest.current = JSON.parse(signature) as Presence;
+    track.current?.();
+  }, [signature]);
+
+  useEffect(() => {
+    const client = supabase;
+    if (!code || !client) return;
+    const key = crypto.randomUUID();
+    let cancelled = false;
+    let close = () => {};
+
+    void leaving.then(() => {
+      if (cancelled) return;
+      const channel = client.channel(`word-ladder-${code}`, { config: { presence: { key } } });
+      channel.on("presence", { event: "sync" }, () => {
+        const all = channel.presenceState() as Record<string, Record<string, unknown>[]>;
+        setPeers(
+          Object.entries(all)
+            .filter(([k, metas]) => k !== key && metas.length > 0)
+            .map(([k, metas]) => clean(k, metas[metas.length - 1])),
+        );
+      });
+      channel.subscribe((s) => {
+        if (cancelled) return;
+        if (s === "SUBSCRIBED") {
+          setStatus("live");
+          track.current = () => void channel.track(latest.current);
+          track.current();
+        } else if (s === "CHANNEL_ERROR" || s === "TIMED_OUT") {
+          track.current = null;
+          setStatus("error");
+        }
+      });
+      close = () => {
+        leaving = client.removeChannel(channel).catch(() => {});
+      };
     });
-    ch.subscribe(async (s) => {
-      if (s === "SUBSCRIBED") {
-        setStatus("live");
-        await ch.track(meRef.current);
-      } else if (s === "CHANNEL_ERROR" || s === "TIMED_OUT") {
-        setStatus("error");
-      }
-    });
-    channel.current = ch;
+
     return () => {
-      channel.current = null;
+      cancelled = true;
+      track.current = null;
+      close();
       setPeers([]);
-      setStatus("idle");
-      supabase?.removeChannel(ch);
+      setStatus("connecting");
     };
-  }, [code, myKey]);
-
-  const sig = JSON.stringify(me);
-  useEffect(() => {
-    if (status === "live") void channel.current?.track(meRef.current);
-  }, [sig, status]);
+  }, [code]);
 
   return { peers, status };
 }

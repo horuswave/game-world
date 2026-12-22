@@ -1,51 +1,61 @@
 import raw from "@/data/words.json";
+import type { Diff, Len, Options } from "@/lib/options";
 
-export type Diff = "easy" | "medium" | "hard";
-export type Len = 3 | 4 | 5;
-export type Puzzle = [string, string, number];
+/* Words are stored as one run of letters per length ("actaddage…").
+   `words`: everything the game accepts. `common`: everyday words, used for puzzles, par and hints.
+   Puzzles are "startword" + "targetword" + par, e.g. "corethin4". */
+type Bank = { words: string; common: string; puzzles: Record<Diff, string[]> };
+const data = raw as unknown as Record<string, Bank>;
 
-const data = raw as unknown as {
-  dict: Record<string, string[]>;
-  puzzles: Record<string, Puzzle[]>;
-};
-
-export const DIFFS: Record<Diff, [number, number]> = {
-  easy: [3, 4],
-  medium: [5, 6],
-  hard: [7, 9],
-};
-
-const dictCache = new Map<number, Set<string>>();
-function dict(len: number): Set<string> {
-  let s = dictCache.get(len);
-  if (!s) {
-    s = new Set(data.dict[String(len)]);
-    dictCache.set(len, s);
+const cache = new Map<string, Set<string>>();
+function wordSet(len: Len, kind: "words" | "common"): Set<string> {
+  const id = kind + len;
+  let set = cache.get(id);
+  if (!set) {
+    set = new Set<string>();
+    const run = data[len][kind];
+    for (let i = 0; i < run.length; i += len) set.add(run.slice(i, i + len));
+    cache.set(id, set);
   }
-  return s;
+  return set;
 }
 
-export function isWord(len: number, w: string): boolean {
-  return dict(len).has(w);
-}
+export type Status = "playing" | "won" | "lost";
 
-/** Shortest ladder from `from` to `to`, or null if none exists. */
-export function shortestPath(from: string, to: string, len: number): string[] | null {
-  const D = dict(len);
+export type Game = {
+  /** which room round this puzzle belongs to, unset when playing alone */
+  id?: string;
+  options: Options;
+  start: string;
+  target: string;
+  par: number;
+  ladder: string[];
+  /** index of the selected letter */
+  sel: number;
+  hints: number;
+  /** the word the last hint suggested */
+  ghost: string | null;
+  error: string;
+  /** bumps on every rejected word so the shake replays */
+  shake: number;
+  status: Status;
+  startedAt: number;
+  /** time taken in ms, set when the game ends */
+  ms: number;
+};
+
+/** Shortest ladder within `allowed`, never stepping on `avoid`. */
+function search(from: string, to: string, allowed: Set<string>, avoid: Set<string>): string[] | null {
   const prev = new Map<string, string | null>([[from, null]]);
   const queue = [from];
-  for (let i = 0; i < queue.length; i++) {
+  for (let i = 0; i < queue.length && !prev.has(to); i++) {
     const u = queue[i];
-    if (u === to) break;
-    for (let p = 0; p < len; p++) {
+    for (let p = 0; p < u.length; p++) {
       for (let c = 97; c < 123; c++) {
-        const ch = String.fromCharCode(c);
-        if (ch === u[p]) continue;
-        const v = u.slice(0, p) + ch + u.slice(p + 1);
-        if ((D.has(v) || v === to) && !prev.has(v)) {
-          prev.set(v, u);
-          queue.push(v);
-        }
+        const v = u.slice(0, p) + String.fromCharCode(c) + u.slice(p + 1);
+        if (prev.has(v) || avoid.has(v) || (v !== to && !allowed.has(v))) continue;
+        prev.set(v, u);
+        queue.push(v);
       }
     }
   }
@@ -55,129 +65,91 @@ export function shortestPath(from: string, to: string, len: number): string[] | 
   return out.reverse();
 }
 
-export type Game = {
-  len: Len;
-  diff: Diff;
-  start: string;
-  target: string;
-  par: number;
-  ladder: string[];
-  sel: number;
-  hints: number;
-  ghost: string | null;
-  msg: string;
-  msgKind: "" | "err";
-  won: boolean;
-  /** bumps on every rejected move so the UI can replay the shake animation */
-  shake: number;
-};
-
-function pool(len: Len, diff: Diff): Puzzle[] {
-  const all = data.puzzles[String(len)];
-  const [lo, hi] = DIFFS[diff];
-  const p = all.filter((x) => x[2] >= lo && x[2] <= hi);
-  return p.length ? p : all;
+/** Best route from the current word: everyday words if possible, otherwise any accepted word. */
+export function bestRoute(g: Game): string[] | null {
+  const from = current(g);
+  const used = new Set(g.ladder);
+  const len = g.options.len;
+  return search(from, g.target, wordSet(len, "common"), used) ?? search(from, g.target, wordSet(len, "words"), used);
 }
 
-function makeGame(len: Len, diff: Diff, p: Puzzle, flip: boolean): Game {
-  const start = flip ? p[1] : p[0];
+/** A full answer from the start word, shown when a round is lost. */
+export function answer(g: Game): string[] {
+  return search(g.start, g.target, wordSet(g.options.len, "common"), new Set()) ?? [g.start, g.target];
+}
+
+export function newGame(options: Options, random: () => number = Math.random): Game {
+  const pool = data[options.len].puzzles[options.diff];
+  const p = pool[Math.floor(random() * pool.length)];
+  const a = p.slice(0, options.len);
+  const b = p.slice(options.len, options.len * 2);
+  const flip = random() < 0.5;
+  const start = flip ? b : a;
   return {
-    len,
-    diff,
+    options,
     start,
-    target: flip ? p[0] : p[1],
-    par: p[2],
+    target: flip ? a : b,
+    par: Number(p.slice(options.len * 2)),
     ladder: [start],
     sel: 0,
     hints: 0,
     ghost: null,
-    msg: "",
-    msgKind: "",
-    won: false,
+    error: "",
     shake: 0,
+    status: "playing",
+    startedAt: Date.now(),
+    ms: 0,
   };
-}
-
-export function newGame(len: Len, diff: Diff): Game {
-  const pl = pool(len, diff);
-  return makeGame(len, diff, pl[Math.floor(Math.random() * pl.length)], Math.random() < 0.5);
-}
-
-/* ---- rooms: every player derives the same puzzle from the room code and round ---- */
-
-const DIFF_BY_LETTER: Record<string, Diff> = { e: "easy", m: "medium", h: "hard" };
-
-export type RoomCode = { code: string; len: Len; diff: Diff };
-
-/** Room codes look like "4m-k7qx": word length, difficulty letter, four characters. */
-export function parseRoomCode(input: string): RoomCode | null {
-  const m = /^([345])([emh])-?([a-z0-9]{4})$/.exec(input.toLowerCase().trim());
-  if (!m) return null;
-  return { code: `${m[1]}${m[2]}-${m[3]}`, len: Number(m[1]) as Len, diff: DIFF_BY_LETTER[m[2]] };
-}
-
-export function makeRoomCode(len: Len, diff: Diff): string {
-  const alphabet = "abcdefghjkmnpqrstuvwxyz23456789";
-  let r = "";
-  for (let i = 0; i < 4; i++) r += alphabet[Math.floor(Math.random() * alphabet.length)];
-  return `${len}${diff[0]}-${r}`;
-}
-
-function seeded(str: string): () => number {
-  let h = 1779033703 ^ str.length;
-  for (let i = 0; i < str.length; i++) {
-    h = Math.imul(h ^ str.charCodeAt(i), 3432918353);
-    h = (h << 13) | (h >>> 19);
-  }
-  let a = (h ^ (h >>> 16)) >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-export function roundGame(code: string, round: number): Game {
-  const c = parseRoomCode(code);
-  if (!c) throw new Error("bad room code");
-  const r = seeded(`${c.code}#${round}`);
-  const pl = pool(c.len, c.diff);
-  const p = pl[Math.floor(r() * pl.length)];
-  return makeGame(c.len, c.diff, p, r() < 0.5);
 }
 
 export const current = (g: Game) => g.ladder[g.ladder.length - 1];
+export const steps = (g: Game) => g.ladder.length - 1;
+export const hintsLeft = (g: Game) => (g.options.hints === null ? Infinity : g.options.hints - g.hints);
+export const timeLeft = (g: Game, now: number) =>
+  g.options.time === null ? null : Math.max(0, g.options.time * 1000 - (now - g.startedAt));
+
+const calm = { ghost: null, error: "", shake: 0 };
 
 export function placeLetter(g: Game, ch: string): Game {
-  if (g.won) return g;
+  if (g.status !== "playing") return g;
   const w = current(g);
   if (w[g.sel] === ch) return g;
-  const nw = w.slice(0, g.sel) + ch + w.slice(g.sel + 1);
-  const reject = (msg: string): Game => ({ ...g, ghost: null, msg, msgKind: "err", shake: g.shake + 1 });
-  if (g.ladder.includes(nw)) return reject(`You already used “${nw}”.`);
-  if (!isWord(g.len, nw) && nw !== g.target) return reject(`“${nw}” isn't in my word list.`);
-  return { ...g, ladder: [...g.ladder, nw], ghost: null, msg: "", msgKind: "", won: nw === g.target, shake: 0 };
+  const next = w.slice(0, g.sel) + ch + w.slice(g.sel + 1);
+  const reject = (error: string): Game => ({ ...g, error, shake: g.shake + 1 });
+  if (g.ladder.includes(next)) return reject(`You already used ${next.toUpperCase()}.`);
+  if (next !== g.target && !wordSet(g.options.len, "words").has(next))
+    return reject(`${next.toUpperCase()} isn't in the word list.`);
+  const won = next === g.target;
+  return {
+    ...g,
+    ...calm,
+    ladder: [...g.ladder, next],
+    status: won ? "won" : "playing",
+    ms: won ? Date.now() - g.startedAt : 0,
+  };
 }
 
 export function undo(g: Game): Game {
-  if (g.ladder.length < 2) return g;
-  return { ...g, ladder: g.ladder.slice(0, -1), won: false, ghost: null, msg: "", msgKind: "", shake: 0 };
+  if (g.status !== "playing" || g.ladder.length < 2) return g;
+  return { ...g, ...calm, ladder: g.ladder.slice(0, -1) };
 }
 
+/** Back to the start word. Hints used and the clock carry on. */
 export function restart(g: Game): Game {
-  return { ...g, ladder: [g.start], won: false, ghost: null, sel: 0, msg: "", msgKind: "", shake: 0 };
+  return g.status === "playing" ? { ...g, ...calm, ladder: [g.start], sel: 0 } : g;
 }
 
 export function hint(g: Game): Game {
-  if (g.won) return g;
-  const p = shortestPath(current(g), g.target, g.len);
-  const hints = g.hints + 1;
-  if (!p) return { ...g, hints, ghost: null, msg: "No route from here. Undo a few steps.", msgKind: "err" };
-  const n = p.length - 1;
-  return { ...g, hints, ghost: p[1], msg: `Best from here: ${n} more step${n === 1 ? "" : "s"}.`, msgKind: "" };
+  if (g.status !== "playing" || g.ghost || hintsLeft(g) <= 0) return g;
+  const route = bestRoute(g);
+  if (!route) return { ...g, error: "No way up from here. Undo a step and try another word." };
+  const from = current(g);
+  const sel = [...route[1]].findIndex((c, i) => c !== from[i]);
+  return { ...g, ...calm, hints: g.hints + 1, ghost: route[1], sel };
 }
 
-export function setSel(g: Game, i: number): Game {
-  return { ...g, sel: ((i % g.len) + g.len) % g.len };
+export function lose(g: Game): Game {
+  return g.status === "playing" ? { ...g, ...calm, status: "lost", ms: Date.now() - g.startedAt } : g;
 }
+
+export const select = (g: Game, i: number): Game => ({ ...g, sel: (i + g.options.len) % g.options.len });
