@@ -1,10 +1,17 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { cleanShared, type Shared } from "@/lib/coop";
 import { supabase } from "@/lib/supabase";
 
-/** What each player shares. Step counts only, never the words, so nobody can copy a ladder. */
+/** What each player shares. In a race that is step counts only, never words, so nobody can copy a ladder. */
 export type Presence = {
+  id: string;
+  joined: number;
+  /** the letter this player has selected */
+  sel: number;
+  /** the shared ladder, when taking turns */
+  shared: Shared | null;
   nick: string;
   round: number;
   state: "waiting" | "playing" | "won" | "lost";
@@ -25,6 +32,10 @@ function clean(key: string, m: Record<string, unknown>): Peer {
   const state = m.state;
   return {
     key,
+    id: typeof m.id === "string" ? m.id.slice(0, 64) : key,
+    joined: count(m.joined, Number.MAX_SAFE_INTEGER),
+    sel: count(m.sel, 9),
+    shared: cleanShared(m.shared),
     nick: (typeof m.nick === "string" && m.nick.trim().slice(0, 16)) || "Player",
     round: count(m.round, MAX_ROUND),
     state: state === "playing" || state === "won" || state === "lost" ? state : "waiting",
@@ -55,6 +66,8 @@ export function useRoom(code: string | null, me: Presence) {
     const client = supabase;
     if (!code || !client) return;
     const key = crypto.randomUUID();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let sent = 0;
     let cancelled = false;
     let close = () => {};
 
@@ -63,17 +76,30 @@ export function useRoom(code: string | null, me: Presence) {
       const channel = client.channel(`word-ladder-${code}`, { config: { presence: { key } } });
       channel.on("presence", { event: "sync" }, () => {
         const all = channel.presenceState() as Record<string, Record<string, unknown>[]>;
-        setPeers(
-          Object.entries(all)
-            .filter(([k, metas]) => k !== key && metas.length > 0)
-            .map(([k, metas]) => clean(k, metas[metas.length - 1])),
-        );
+        // One entry per player: after a refresh, the old connection can linger for a moment.
+        const byId = new Map<string, Peer>();
+        for (const [k, metas] of Object.entries(all)) {
+          if (k === key || metas.length === 0) continue;
+          const p = clean(k, metas[metas.length - 1]);
+          if (p.id !== latest.current.id) byId.set(p.id, p);
+        }
+        setPeers([...byId.values()]);
       });
       channel.subscribe((s) => {
         if (cancelled) return;
         if (s === "SUBSCRIBED") {
           setStatus("live");
-          track.current = () => void channel.track(latest.current);
+          // Send at once, then at most every 120 ms, always ending with the latest state.
+          track.current = () => {
+            clearTimeout(timer);
+            timer = setTimeout(
+              () => {
+                sent = Date.now();
+                void channel.track(latest.current);
+              },
+              Math.max(0, sent + 120 - Date.now()),
+            );
+          };
           track.current();
         } else if (s === "CHANNEL_ERROR" || s === "TIMED_OUT") {
           track.current = null;
@@ -87,6 +113,7 @@ export function useRoom(code: string | null, me: Presence) {
 
     return () => {
       cancelled = true;
+      clearTimeout(timer);
       track.current = null;
       close();
       setPeers([]);

@@ -1,7 +1,7 @@
 "use client";
 
 import { useId } from "react";
-import { DIFFS, HINTS, LENS, ROUNDS, TIMES, label, type Options } from "@/lib/options";
+import { DIFFS, HINTS, LENS, MODES, ROUNDS, TIMES, label, type Options } from "@/lib/options";
 
 export function Choice<T>({
   legend,
@@ -53,6 +53,20 @@ export default function OptionsForm({
   const set = (patch: Partial<Options>) => onChange({ ...value, ...patch });
   return (
     <>
+      {match && (
+        <Choice
+          legend="How to play"
+          list={MODES}
+          value={value.mode}
+          text={label.mode}
+          note={
+            value.mode === "together"
+              ? "You share one ladder. Each player changes one letter, then it's the next player's turn."
+              : "Everyone climbs their own ladder. Fewer steps and a faster finish score more."
+          }
+          onChange={(mode) => set({ mode })}
+        />
+      )}
       <Choice legend="Word length" list={LENS} value={value.len} text={label.len} onChange={(len) => set({ len })} />
       <Choice
         legend="Difficulty"

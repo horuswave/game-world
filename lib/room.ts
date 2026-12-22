@@ -1,25 +1,29 @@
 import { newGame, type Game } from "@/lib/ladder";
-import { DIFFS, HINTS, LENS, ROUNDS, TIMES, type Options } from "@/lib/options";
+import { DIFFS, HINTS, LENS, MODES, ROUNDS, TIMES, type Options } from "@/lib/options";
 
-/* A room code is six characters: two hold the game options, four are random.
+/* A room code is one six-character number: the room's settings plus a random part.
    So a code alone is enough for every player to build the same puzzles, with no server state. */
 const ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"; // no i, l, o, 0 or 1
-const LISTS = [LENS, DIFFS, HINTS, TIMES, ROUNDS] as const;
-const KEYS = ["len", "diff", "hints", "time", "rounds"] as const;
+const LISTS = [LENS, DIFFS, HINTS, TIMES, ROUNDS, MODES] as const;
+const KEYS = ["len", "diff", "hints", "time", "rounds", "mode"] as const;
+const SETTINGS = LISTS.reduce((m, l) => m * l.length, 1);
+const CODES = ALPHABET.length ** 6;
 
 export function makeRoomCode(o: Options): string {
-  let n = 0;
+  let n = Math.floor(Math.random() * Math.floor(CODES / SETTINGS));
   KEYS.forEach((k, i) => (n = n * LISTS[i].length + (LISTS[i] as readonly unknown[]).indexOf(o[k])));
-  let code = ALPHABET[Math.floor(n / ALPHABET.length)] + ALPHABET[n % ALPHABET.length];
-  for (let i = 0; i < 4; i++) code += ALPHABET[Math.floor(Math.random() * ALPHABET.length)];
+  let code = "";
+  for (let i = 0; i < 6; i++) {
+    code = ALPHABET[n % ALPHABET.length] + code;
+    n = Math.floor(n / ALPHABET.length);
+  }
   return code;
 }
 
 export function parseRoomCode(input: string): { code: string; options: Options } | null {
   const code = input.toLowerCase().replace(/[\s-]/g, "");
   if (code.length !== 6 || [...code].some((c) => !ALPHABET.includes(c))) return null;
-  let n = ALPHABET.indexOf(code[0]) * ALPHABET.length + ALPHABET.indexOf(code[1]);
-  if (n >= LISTS.reduce((m, l) => m * l.length, 1)) return null;
+  let n = [...code].reduce((m, c) => m * ALPHABET.length + ALPHABET.indexOf(c), 0);
   const o: Record<string, unknown> = {};
   for (let i = KEYS.length - 1; i >= 0; i--) {
     o[KEYS[i]] = LISTS[i][n % LISTS[i].length];

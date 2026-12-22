@@ -1,4 +1,5 @@
 import raw from "@/data/words.json";
+import type { Coop } from "@/lib/coop";
 import type { Diff, Len, Options } from "@/lib/options";
 
 /* Words are stored as one run of letters per length ("actaddage…").
@@ -25,6 +26,8 @@ export type Status = "playing" | "won" | "lost";
 export type Game = {
   /** which room round this puzzle belongs to, unset when playing alone */
   id?: string;
+  /** set when players share this ladder and take turns */
+  coop?: Coop;
   options: Options;
   start: string;
   target: string;

@@ -2,13 +2,13 @@
 
 const ROWS = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
 
-export default function Keyboard({ onLetter, onUndo }: { onLetter: (c: string) => void; onUndo: () => void }) {
+export default function Keyboard({ onLetter, onUndo, disabled }: { onLetter: (c: string) => void; onUndo: () => void; disabled?: boolean }) {
   return (
     <div className="keys" role="group" aria-label="Keyboard">
       {ROWS.map((row, i) => (
         <div className="key-row" key={row}>
           {[...row].map((c) => (
-            <button type="button" className="key" key={c} onClick={() => onLetter(c)}>
+            <button type="button" className="key" key={c} disabled={disabled} onClick={() => onLetter(c)}>
               {c}
             </button>
           ))}

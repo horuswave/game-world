@@ -129,9 +129,12 @@ button { cursor: pointer; touch-action: manipulation; }
   line-height: 1;
   text-transform: uppercase;
 }
-.tile.changed { border-color: var(--rail-dark); box-shadow: inset 0 -5px 0 var(--rail); }
+.tile.changed { border-color: var(--mark, var(--rail-dark)); box-shadow: inset 0 -5px 0 var(--mark, var(--rail)); }
 .rung.current .tile { height: var(--size); font-size: calc(var(--size) * 0.56); font-weight: 800; border-color: var(--ink); }
 .rung.current .tile.selected { background: var(--ink); color: var(--sky); box-shadow: none; }
+.rung.current .tile:disabled { cursor: default; }
+.rung.watching .tile { border-color: var(--edge); }
+.rung.watching .tile.selected { background: var(--tile); color: var(--ink); border-color: var(--who); box-shadow: 0 0 0 3px var(--who); }
 .rung.target .tile { height: var(--size); font-size: calc(var(--size) * 0.56); font-weight: 800; background: var(--sky); border-color: var(--ink); }
 .rung.target.reached .tile { background: var(--rail); color: #17294d; border-color: var(--rail-dark); box-shadow: none; }
 .rung.ghost .tile { border-style: dashed; background: var(--sky); color: var(--soft); box-shadow: none; }
@@ -158,7 +161,8 @@ button { cursor: pointer; touch-action: manipulation; }
   text-transform: uppercase;
 }
 .key:hover { background: var(--panel); }
-.key:active { transform: translateY(2px); border-bottom-width: 1px; height: 44px; }
+.key:disabled { opacity: 0.45; cursor: default; }
+.key:active:not(:disabled) { transform: translateY(2px); border-bottom-width: 1px; height: 44px; }
 .key-undo { flex-basis: 64px; display: grid; place-items: center; }
 
 /* result and players */
@@ -174,6 +178,9 @@ button { cursor: pointer; touch-action: manipulation; }
 .players td.solved { color: var(--good); font-weight: 600; }
 .players td:last-child { text-align: right; font-weight: 800; }
 .players .me td:first-child { font-weight: 700; }
+.swatch { display: inline-block; width: 12px; height: 12px; margin-right: 9px; border-radius: 3px; }
+.players .turn td:nth-child(2) { color: var(--ink); font-weight: 700; }
+.turn-line { font-size: 21px; font-weight: 800; line-height: 1.25; }
 .you { font-weight: 400; color: var(--soft); }
 
 /* waiting room */
@@ -215,8 +222,8 @@ button { cursor: pointer; touch-action: manipulation; }
   .play { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .side { display: contents; }
   .goal { order: -2; font-size: 25px; }
-  .facts { order: -1; gap: 26px; }
-  .facts > div { display: flex; align-items: baseline; gap: 6px; }
+  .facts { order: -1; flex-wrap: wrap; gap: 0 18px; }
+  .facts > div { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
   .facts dd { font-size: 20px; }
   .ladder { --size: 50px; padding-block: 14px 16px; }
   .rungs { gap: 6px; }

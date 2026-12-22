@@ -85,7 +85,7 @@ export default function FriendsDialog({
             {error?.field === "code" ? (
               <span className="error">{error.text}</span>
             ) : (
-              found && <span className="note">This room plays {describe(found.options)}.</span>
+              found && <span className="note">{found.options.mode === "together" ? "Take turns on one ladder" : "Race on separate ladders"}: {describe(found.options)}.</span>
             )}
           </label>
         ) : (
