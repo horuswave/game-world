@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type Diff,
   type Game as GameState,
@@ -10,9 +10,16 @@ import {
   newGame,
   placeLetter,
   restart,
+  roundGame,
   setSel,
   undo,
 } from "@/lib/ladder";
+import { useRoom, type Peer } from "@/hooks/useRoom";
+import { multiplayerEnabled } from "@/lib/supabase";
+import Lobby from "@/components/Lobby";
+import RoomPanel from "@/components/RoomPanel";
+
+type RoomInfo = { code: string; nick: string; round: number; total: number; scored: Record<number, { pts: number; first: boolean }> };
 
 const LENS: Len[] = [3, 4, 5];
 const DIFF_LIST: Diff[] = ["easy", "medium", "hard"];
@@ -56,9 +63,57 @@ export default function Game() {
   const [g, setG] = useState<GameState | null>(null);
   const [settings, setSettings] = useState<{ len: Len; diff: Diff }>({ len: 4, diff: "medium" });
 
+  const [room, setRoom] = useState<RoomInfo | null>(null);
+  const [doneAt, setDoneAt] = useState<number | null>(null);
+
   useEffect(() => {
     setG(newGame(4, "medium"));
   }, []);
+
+  const steps = g ? g.ladder.length - 1 : 0;
+  const { peers, status } = useRoom(room?.code ?? null, {
+    nick: room?.nick ?? "",
+    round: room?.round ?? 1,
+    steps,
+    par: g?.par ?? 0,
+    done: g?.won ?? false,
+    doneAt,
+    total: room?.total ?? 0,
+    hints: g?.hints ?? 0,
+  });
+  const peersRef = useRef<Peer[]>([]);
+  peersRef.current = peers;
+
+  // Score a round once, the first time this player finishes it.
+  const won = g?.won ?? false;
+  useEffect(() => {
+    if (!won || !room || !g || room.scored[room.round]) return;
+    const used = g.ladder.length - 1;
+    const first = !peersRef.current.some((p) => !p.isMe && p.round === room.round && p.done);
+    const pts = Math.max(1, 10 - Math.max(0, used - g.par) - 2 * g.hints) + (first ? 3 : 0);
+    setDoneAt(Date.now());
+    setRoom((r) => (r ? { ...r, total: r.total + pts, scored: { ...r.scored, [r.round]: { pts, first } } } : r));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [won]);
+
+  const enterRoom = (code: string, nick: string) => {
+    setRoom({ code, nick, round: 1, total: 0, scored: {} });
+    setDoneAt(null);
+    setG(roundGame(code, 1));
+  };
+  const startRound = (r: number) => {
+    if (!room) return;
+    setRoom({ ...room, round: r });
+    setDoneAt(null);
+    setG(roundGame(room.code, r));
+  };
+  const newerRound = peers.reduce((m, p) => Math.max(m, p.round), 0);
+  const nextRound = () => room && startRound(newerRound > room.round ? newerRound : room.round + 1);
+  const leaveRoom = () => {
+    setRoom(null);
+    setDoneAt(null);
+    setG(newGame(settings.len, settings.diff));
+  };
 
   const place = useCallback((ch: string) => setG((s) => (s ? placeLetter(s, ch) : s)), []);
   const back = useCallback(() => setG((s) => (s ? undo(s) : s)), []);
@@ -90,8 +145,8 @@ export default function Game() {
     );
   }
 
-  const steps = g.ladder.length - 1;
   const last = g.ladder.length - 1;
+  const mine = room?.scored[room.round];
 
   return (
     <main>
@@ -100,7 +155,22 @@ export default function Game() {
         Change one letter at a time to turn the top word into the bottom word. Every step must be a real word.
       </p>
 
-      <div className="bar">
+      {room ? (
+        <RoomPanel
+          code={room.code}
+          round={room.round}
+          peers={peers}
+          status={status}
+          newerRound={newerRound}
+          onJoinRound={startRound}
+          onLeave={leaveRoom}
+          info={`Round ${room.round} · ${g.len} letters · ${g.diff} · par ${g.par}. Points: 10 minus steps over par, minus 2 per hint, +3 for finishing first.`}
+        />
+      ) : (
+        multiplayerEnabled && <Lobby len={settings.len} diff={settings.diff} onEnter={enterRoom} />
+      )}
+
+      <div className="bar" hidden={!!room}>
         <div className="seg" role="group" aria-label="Word length">
           {LENS.map((n) => (
             <button key={n} aria-pressed={settings.len === n} onClick={() => start(n, settings.diff)}>
@@ -195,8 +265,13 @@ export default function Game() {
             {g.start} → {g.target} in {steps} step{steps === 1 ? "" : "s"} (par {g.par}
             {g.hints ? `, ${g.hints} hint${g.hints === 1 ? "" : "s"}` : ""}).
           </div>
-          <button className="btn" style={{ marginTop: 10 }} onClick={() => start(settings.len, settings.diff)}>
-            Next puzzle
+          {room && mine && (
+            <div>
+              +{mine.pts} points{mine.first ? " (includes +3 for finishing first)" : ""}. Total {room.total}.
+            </div>
+          )}
+          <button className="btn" style={{ marginTop: 10 }} onClick={room ? nextRound : () => start(settings.len, settings.diff)}>
+            {room ? "Next round" : "Next puzzle"}
           </button>
         </div>
       )}

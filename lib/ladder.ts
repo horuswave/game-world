@@ -72,13 +72,14 @@ export type Game = {
   shake: number;
 };
 
-export function newGame(len: Len, diff: Diff): Game {
+function pool(len: Len, diff: Diff): Puzzle[] {
   const all = data.puzzles[String(len)];
   const [lo, hi] = DIFFS[diff];
-  let pool = all.filter((p) => p[2] >= lo && p[2] <= hi);
-  if (!pool.length) pool = all;
-  const p = pool[Math.floor(Math.random() * pool.length)];
-  const flip = Math.random() < 0.5;
+  const p = all.filter((x) => x[2] >= lo && x[2] <= hi);
+  return p.length ? p : all;
+}
+
+function makeGame(len: Len, diff: Diff, p: Puzzle, flip: boolean): Game {
   const start = flip ? p[1] : p[0];
   return {
     len,
@@ -95,6 +96,55 @@ export function newGame(len: Len, diff: Diff): Game {
     won: false,
     shake: 0,
   };
+}
+
+export function newGame(len: Len, diff: Diff): Game {
+  const pl = pool(len, diff);
+  return makeGame(len, diff, pl[Math.floor(Math.random() * pl.length)], Math.random() < 0.5);
+}
+
+/* ---- rooms: every player derives the same puzzle from the room code and round ---- */
+
+const DIFF_BY_LETTER: Record<string, Diff> = { e: "easy", m: "medium", h: "hard" };
+
+export type RoomCode = { code: string; len: Len; diff: Diff };
+
+/** Room codes look like "4m-k7qx": word length, difficulty letter, four characters. */
+export function parseRoomCode(input: string): RoomCode | null {
+  const m = /^([345])([emh])-?([a-z0-9]{4})$/.exec(input.toLowerCase().trim());
+  if (!m) return null;
+  return { code: `${m[1]}${m[2]}-${m[3]}`, len: Number(m[1]) as Len, diff: DIFF_BY_LETTER[m[2]] };
+}
+
+export function makeRoomCode(len: Len, diff: Diff): string {
+  const alphabet = "abcdefghjkmnpqrstuvwxyz23456789";
+  let r = "";
+  for (let i = 0; i < 4; i++) r += alphabet[Math.floor(Math.random() * alphabet.length)];
+  return `${len}${diff[0]}-${r}`;
+}
+
+function seeded(str: string): () => number {
+  let h = 1779033703 ^ str.length;
+  for (let i = 0; i < str.length; i++) {
+    h = Math.imul(h ^ str.charCodeAt(i), 3432918353);
+    h = (h << 13) | (h >>> 19);
+  }
+  let a = (h ^ (h >>> 16)) >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function roundGame(code: string, round: number): Game {
+  const c = parseRoomCode(code);
+  if (!c) throw new Error("bad room code");
+  const r = seeded(`${c.code}#${round}`);
+  const pl = pool(c.len, c.diff);
+  const p = pl[Math.floor(r() * pl.length)];
+  return makeGame(c.len, c.diff, p, r() < 0.5);
 }
 
 export const current = (g: Game) => g.ladder[g.ladder.length - 1];
